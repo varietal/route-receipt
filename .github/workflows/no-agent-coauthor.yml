@@ -1,0 +1,36 @@
+name: no-agent-coauthor
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  no-agent-coauthor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject cloud agent co-author trailers
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # only agent identities: Cursor Agent / cursoragent@cursor.com, Claude / noreply@anthropic.com.
+          # human and dependabot co-authors never match.
+          AGENT='(cursor( agent)?[^<]*<cursoragent@cursor\.com>|cursoragent@cursor\.com|claude[^<]*<[^>]*>|<noreply@anthropic\.com>)'
+          bad=0
+          for c in $(git rev-list "$BASE..$HEAD"); do
+            msg=$(git log -1 --format=%B "$c")
+            hit=$(printf '%s\n' "$msg" | grep -Ei "^co-authored-by:.*$AGENT" || true)
+            who=$(git log -1 --format='%ae %ce' "$c" | grep -Ei 'cursoragent@cursor\.com|noreply@anthropic\.com' || true)
+            if [ -n "$hit" ] || [ -n "$who" ]; then
+              echo "::error::$(git log -1 --format='%h %s' "$c") carries an agent identity: $hit $who"
+              bad=1
+            fi
+          done
+          if [ "$bad" = 1 ]; then echo "strip the agent co-author trailers (and agent author) before merging"; exit 1; fi
+          echo "no agent co-author trailers"
